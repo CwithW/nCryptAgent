@@ -10,7 +10,8 @@ import (
 	"sync"
 )
 
-const NAMED_PIPE = "\\\\.\\pipe\\openssh-ssh-agent"
+// Keep the standard pipe free so the Windows OpenSSH agent can run alongside us.
+const NAMED_PIPE = `\\.\pipe\ncryptagent-ssh-agent`
 const TYPE_NAMED_PIPE = "NAMED_PIPE"
 
 type NamedPipe struct {

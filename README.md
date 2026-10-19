@@ -90,8 +90,18 @@ If you have a key on your smart card (for instance you have existing credentials
 
 Once you have a key added to nCryptAgent you can use it by configuring your SSH client to use nCryptAgent as its SSH agent. For OpenSSH for Windows and PuTTY this should work automatically, as long as those listeners are enabled in the **Config** tab. For WSL2 and Cygwin, you will need to set your `SSH_AUTH_SOCK` environment variable. The commands for doing this are available in the **Config** tab.
 
-* If you are using the **Named Pipe** listener, ensure the `OpenSSH Authentication Agent` service is stopped in `Services`
+* The **Named Pipe** listener uses `\\.\pipe\ncryptagent-ssh-agent`. The Windows **OpenSSH Authentication Agent** service can run independently on `\\.\pipe\openssh-ssh-agent`.
+* The two agents are independent: nCryptAgent does not merge OpenSSH identities or forward signing requests. Select an agent with a host-specific `IdentityAgent` setting, placed before any `Host *` default.
 * If you are using the **Pageant** listener, ensure pageant is not running
+
+For Windows OpenSSH, use `IdentityAgent //./pipe/ncryptagent-ssh-agent` for nCryptAgent or `IdentityAgent //./pipe/openssh-ssh-agent` for the Windows OpenSSH agent. Keep nCryptAgent as the default by placing this at the end of the SSH configuration:
+
+```sshconfig
+Host *
+    IdentityAgent //./pipe/ncryptagent-ssh-agent
+```
+
+For WSL, use the Unix socket belonging to the desired bridge. Existing nCryptAgent VSOCK bridges remain unchanged. `ssh-add` does not read `IdentityAgent`; select its agent through `SSH_AUTH_SOCK`.
 
 ## OpenSSH Certificates
 
