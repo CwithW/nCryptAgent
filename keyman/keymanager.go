@@ -295,9 +295,6 @@ func (k *Key) SignSSH(b []byte) (*ssh.Signature, error) {
 		}
 
 		signature, err := sshSigner.Sign(rand.Reader, b)
-		if err == nil {
-			k.Missing = false
-		}
 
 		return signature, err
 	} else if k.Type == "WEBAUTHN" {
@@ -322,9 +319,6 @@ func (k *Key) SignWithAlgorithmSSH(b []byte, algorithm string) (*ssh.Signature, 
 		if algorithmSigner, ok := sshSigner.(ssh.AlgorithmSigner); ok {
 
 			signature, err := algorithmSigner.SignWithAlgorithm(rand.Reader, b, algorithm)
-			if err == nil {
-				k.Missing = false
-			}
 
 			return signature, err
 		} else {
@@ -478,6 +472,8 @@ func (k *Key) SSHCertificateSerial() string {
 }
 
 type KeyManager struct {
+	keysMu          sync.RWMutex
+	ncryptLoadMu    sync.Mutex
 	Keys            map[string]*Key
 	providerHandles map[string]uintptr
 	configPath      string
@@ -622,7 +618,7 @@ func (km *KeyManager) Start() error {
 		}
 
 		if err != nil {
-			km.Keys[k.Name] = &Key{
+			missingKey := &Key{
 				Name:                 k.Name,
 				Type:                 k.Type,
 				algorithm:            "unknown",
@@ -636,11 +632,12 @@ func (km *KeyManager) Start() error {
 
 			if k.SSHPublicKey != "" {
 				if sshPublicKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(k.SSHPublicKey)); err == nil {
-					km.Keys[k.Name].SSHPublicKey = &sshPublicKey
+					missingKey.SSHPublicKey = &sshPublicKey
 				} else {
 					log.Printf("Unable to load stored public key: %v", err)
 				}
 			}
+			km.setKey(missingKey)
 		}
 	}
 
@@ -716,6 +713,8 @@ func (km *KeyManager) StartListener(listenerType string) (bool, bool, error) {
 }
 
 func (km *KeyManager) RescanNCryptKeys() error {
+	km.sshAgent.mu.Lock()
+	defer km.sshAgent.mu.Unlock()
 
 	log.Printf("Rescanning for all NCrypt keys")
 	for _, k := range km.KeysList() {
@@ -723,7 +722,7 @@ func (km *KeyManager) RescanNCryptKeys() error {
 			_, err := km.LoadNCryptKey(k.config)
 
 			if err != nil {
-				k.Missing = true
+				km.markNCryptKeyMissing(k, err)
 			}
 		}
 	}
@@ -732,10 +731,16 @@ func (km *KeyManager) RescanNCryptKeys() error {
 }
 
 func (km *KeyManager) LoadNCryptKey(kc *KeyConfig) (*Key, error) {
-	providerHandle, err := km.getProviderHandle(kc.ProviderName)
+	km.ncryptLoadMu.Lock()
+	defer km.ncryptLoadMu.Unlock()
+
+	// A fresh provider avoids retaining a reader context from before reconnect.
+	providerHandle, err := ncrypt.NCryptOpenStorageProvider(kc.ProviderName)
 	if err != nil {
 		return nil, err
 	}
+
+	defer ncrypt.NCryptFreeObject(providerHandle)
 
 	// The parent process only opens the key silently to read public metadata.
 	// Private-key operations are performed by the signer subprocess.
@@ -772,13 +777,11 @@ func (km *KeyManager) LoadNCryptKey(kc *KeyConfig) (*Key, error) {
 	}
 	km.registerNCryptSigner(signer)
 
-	sshPub.Type()
-
-	km.Keys[kc.Name] = &Key{
+	k := &Key{
 		Name:                 kc.Name,
 		Type:                 "NCRYPT",
 		algorithm:            algorithmName,
-		length:               0,
+		length:               keyLength,
 		SSHPublicKey:         &sshPub,
 		SSHPublicKeyLocation: "",
 		config:               kc,
@@ -788,13 +791,18 @@ func (km *KeyManager) LoadNCryptKey(kc *KeyConfig) (*Key, error) {
 	}
 
 	if km.hwnd != 0 {
-		km.Keys[kc.Name].SetHWND(uintptr(km.hwnd))
+		k.SetHWND(uintptr(km.hwnd))
 	}
 
-	km.Keys[kc.Name].SaveSSHPublicKey(km.publicKeysDir)
-	km.Keys[kc.Name].LoadCertificate("")
+	k.SaveSSHPublicKey(km.publicKeysDir)
+	k.LoadCertificate("")
 
-	return km.Keys[kc.Name], nil
+	if old := km.keyByName(kc.Name); old != nil {
+		old.Close()
+		km.unregisterNCryptSigner(old)
+	}
+	km.setKey(k)
+	return k, nil
 }
 
 func (km *KeyManager) getProviderHandle(providerName string) (uintptr, error) {
@@ -816,7 +824,7 @@ func (km *KeyManager) getProviderHandle(providerName string) (uintptr, error) {
 
 func (km *KeyManager) CreateNewNCryptKey(keyName string, containerName string, providerName string, algorithm string, bits int, password string) (*Key, error) {
 
-	if _, keyNameExists := km.Keys[keyName]; keyNameExists {
+	if km.keyByName(keyName) != nil {
 		return nil, fmt.Errorf("key named %s already exists", keyName)
 	}
 
@@ -924,7 +932,7 @@ func (km *KeyManager) CreateNewNCryptKey(keyName string, containerName string, p
 		Missing:              false,
 	}
 
-	km.Keys[keyName] = &k
+	km.setKey(&k)
 
 	k.SetHWND(uintptr(km.hwnd))
 	k.SaveSSHPublicKey(km.publicKeysDir)
@@ -937,7 +945,7 @@ func (km *KeyManager) CreateNewNCryptKey(keyName string, containerName string, p
 
 func (km *KeyManager) CreateNewWebAuthNKey(keyName string, application string, coseAlgorithm int64, coseHash string, resident bool, verifyRequired bool, hwnd uintptr) (*Key, error) {
 
-	if _, keyNameExists := km.Keys[keyName]; keyNameExists {
+	if km.keyByName(keyName) != nil {
 		return nil, fmt.Errorf("key named %s already exists", keyName)
 	}
 
@@ -1170,7 +1178,7 @@ func (km *KeyManager) CreateNewWebAuthNKey(keyName string, application string, c
 		signer: nil,
 	}
 
-	km.Keys[keyName] = &k
+	km.setKey(&k)
 
 	k.SetHWND(uintptr(km.hwnd))
 	k.SaveSSHPublicKey(km.publicKeysDir)
@@ -1181,7 +1189,29 @@ func (km *KeyManager) CreateNewWebAuthNKey(keyName string, application string, c
 	return &k, err
 }
 
+func (km *KeyManager) keyByName(name string) *Key {
+	km.keysMu.RLock()
+	defer km.keysMu.RUnlock()
+	return km.Keys[name]
+}
+
+func (km *KeyManager) setKey(k *Key) {
+	km.keysMu.Lock()
+	defer km.keysMu.Unlock()
+	km.Keys[k.Name] = k
+}
+
+func (km *KeyManager) markNCryptKeyMissing(k *Key, err error) {
+	// Publish a new state instead of mutating a key currently displayed by the UI.
+	missing := *k
+	missing.Missing = true
+	missing.LoadError = err
+	km.setKey(&missing)
+}
+
 func (km *KeyManager) KeysList() []*Key {
+	km.keysMu.RLock()
+	defer km.keysMu.RUnlock()
 	if km.Keys == nil {
 		return nil
 	}
@@ -1206,7 +1236,7 @@ func (km *KeyManager) Close() {
 	km.pinTimeoutOverrideSigners = nil
 	km.pinTimeoutMu.Unlock()
 
-	for _, k := range km.Keys {
+	for _, k := range km.KeysList() {
 		k.Close()
 	}
 
@@ -1222,7 +1252,7 @@ func (km *KeyManager) Close() {
 func (km *KeyManager) SetHwnd(hwnd win.HWND) {
 	km.hwnd = hwnd
 
-	for _, k := range km.Keys {
+	for _, k := range km.KeysList() {
 		k.SetHWND(uintptr(hwnd))
 	}
 }
@@ -1273,7 +1303,9 @@ func (km *KeyManager) DeleteKey(keyToDelete *Key, deleteFromKeystore bool) error
 	keyToDelete.Close()
 	km.unregisterNCryptSigner(keyToDelete)
 
+	km.keysMu.Lock()
 	delete(km.Keys, keyToDelete.Name)
+	km.keysMu.Unlock()
 
 	return km.SaveConfig()
 }
@@ -1453,7 +1485,7 @@ func (km *KeyManager) ensurePinTimeoutOverrideSignersLocked() {
 
 func (km *KeyManager) ncryptSigners() []*Signer {
 	signers := make([]*Signer, 0)
-	for _, key := range km.Keys {
+	for _, key := range km.KeysList() {
 		if key.Type != "NCRYPT" || key.signer == nil {
 			continue
 		}
@@ -1599,7 +1631,7 @@ func (km *KeyManager) LoadWebAuthNKey(kc *KeyConfig) (*Key, error) {
 		signer:         nil,
 	}
 
-	km.Keys[kc.Name] = &k
+	km.setKey(&k)
 
 	k.SetHWND(uintptr(km.hwnd))
 	k.SaveSSHPublicKey(km.publicKeysDir)

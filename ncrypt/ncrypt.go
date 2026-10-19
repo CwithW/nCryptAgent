@@ -152,7 +152,7 @@ type BCRYPT_PKCS1_PADDING_INFO struct {
 	pszAlgID *uint16
 }
 
-//CRYPTOAPI_BLOB -- https://learn.microsoft.com/en-us/previous-versions/windows/desktop/legacy/aa381414(v=vs.85)
+// CRYPTOAPI_BLOB -- https://learn.microsoft.com/en-us/previous-versions/windows/desktop/legacy/aa381414(v=vs.85)
 type CRYPTOAPI_BLOB struct {
 	len  uint32
 	data uintptr
@@ -281,14 +281,14 @@ func NCryptCreatePersistedKey(provisionerHandle uintptr, containerName string, a
 
 func NCryptOpenKey(provisionerHandle uintptr, containerName string, legacyKeySpec uint32, flags uint32) (uintptr, error) {
 	var kh uintptr
-	r, _, err := procNCryptOpenKey.Call(
+	r, _, _ := procNCryptOpenKey.Call(
 		provisionerHandle,
 		uintptr(unsafe.Pointer(&kh)),
 		uintptr(unsafe.Pointer(wide(containerName))),
 		uintptr(legacyKeySpec),
 		uintptr(flags))
 	if r != 0 {
-		return 0, fmt.Errorf("NCryptOpenKey for container %q returned %v: %v", containerName, errNoToStr(uint32(r)), err)
+		return 0, fmt.Errorf("NCryptOpenKey for container %q returned %v: %w", containerName, errNoToStr(uint32(r)), windows.Errno(uint32(r)))
 	}
 
 	return kh, nil

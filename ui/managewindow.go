@@ -132,6 +132,9 @@ func NewManageKeysWindow(keyManager *keyman.KeyManager) (*ManageKeysWindow, erro
 
 func (mkw *ManageKeysWindow) WndProc(hwnd win.HWND, msg uint32, wParam, lParam uintptr) uintptr {
 	switch msg {
+	case keyman.KeysChangedMessage:
+		mkw.ReloadKeys()
+		return 0
 	case win.WM_QUERYENDSESSION:
 		if lParam == win.ENDSESSION_CLOSEAPP {
 			return win.TRUE

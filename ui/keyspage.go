@@ -322,7 +322,7 @@ func (kp *KeysPage) onDelete() {
 		kp.listView.Load(false)
 		kp.listView.SetCurrentIndex(0)
 
-		if len(kp.keyManager.Keys) == 0 {
+		if len(kp.keyManager.KeysList()) == 0 {
 			kp.keyView.SetKey(nil)
 		}
 	}
