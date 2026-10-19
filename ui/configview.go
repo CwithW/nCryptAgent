@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"github.com/lxn/walk"
+	"ncryptagent/keyman/listeners"
 )
 
 type GlobalConfView struct {
@@ -221,6 +222,20 @@ func NewNamedPipeConfView(parent walk.Container) (*NamedPipeConfView, error) {
 	layout.SetRange(cv.ListenerEnabled, walk.Rectangle{1, 0, 1, 1})
 	cv.ListenerEnabled.SetChecked(true)
 	cv.ListenerEnabled.SetAlignment(walk.AlignHFarVFar)
+
+	pipeLabel, err := walk.NewTextLabel(cv)
+	if err != nil {
+		return nil, err
+	}
+	layout.SetRange(pipeLabel, walk.Rectangle{0, 1, 2, 1})
+	pipeLabel.SetText("Pipe: " + listeners.NAMED_PIPE)
+
+	forwardingLabel, err := walk.NewTextLabel(cv)
+	if err != nil {
+		return nil, err
+	}
+	layout.SetRange(forwardingLabel, walk.Rectangle{0, 2, 2, 1})
+	forwardingLabel.SetText("Other SSH keys: forwarded to Windows OpenSSH agent.")
 
 	if err := walk.InitWrapperWindow(cv); err != nil {
 		return nil, err

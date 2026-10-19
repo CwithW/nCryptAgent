@@ -552,9 +552,10 @@ func NewKeyManager(configPath string) (*KeyManager, error) {
 	km.configPath = configPath
 
 	km.sshAgent = KeyManagerAgent{
-		km:     &km,
-		locked: false,
-		mu:     sync.Mutex{},
+		km:       &km,
+		upstream: newOpenSSHAgent(),
+		locked:   false,
+		mu:       sync.Mutex{},
 	}
 
 	return &km, nil

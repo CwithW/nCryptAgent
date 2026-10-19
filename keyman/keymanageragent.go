@@ -2,6 +2,7 @@ package keyman
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"github.com/lxn/win"
 	"golang.org/x/crypto/ssh"
@@ -11,18 +12,42 @@ import (
 )
 
 type KeyManagerAgent struct {
-	km     *KeyManager
-	locked bool
-	mu     sync.Mutex
+	km       *KeyManager
+	upstream upstreamAgent
+	locked   bool
+	mu       sync.Mutex
 }
 
 // List returns the identities known to the agent.
 func (kma *KeyManagerAgent) List() ([]*agent.Key, error) {
+	ids := kma.localIdentities()
+	if kma.upstream == nil {
+		return ids, nil
+	}
+	upstream, err := kma.upstream.List()
+	if err != nil {
+		// The OpenSSH service is optional; local keys remain usable when stopped.
+		return ids, nil
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, key := range ids {
+		seen[string(key.Blob)] = true
+	}
+	for _, key := range upstream {
+		if !seen[string(key.Blob)] {
+			ids = append(ids, key)
+			seen[string(key.Blob)] = true
+		}
+	}
+	return ids, nil
+}
+
+func (kma *KeyManagerAgent) localIdentities() []*agent.Key {
 	kma.mu.Lock()
 	defer kma.mu.Unlock()
 
 	if kma.km.Keys == nil {
-		return nil, nil
+		return nil
 	}
 
 	var ids []*agent.Key
@@ -46,7 +71,7 @@ func (kma *KeyManagerAgent) List() ([]*agent.Key, error) {
 				Comment: k.Name})
 		}
 	}
-	return ids, nil
+	return ids
 }
 
 // Sign has the agent sign the data using a protocol 2 key as defined
@@ -75,6 +100,9 @@ func (kma *KeyManagerAgent) signWithFlags(key ssh.PublicKey, data []byte, flags 
 	}
 
 	k, err := kma.keyForSigning(key, load)
+	if errors.Is(err, errKeyNotFound) && kma.upstream != nil {
+		return kma.upstream.SignWithFlags(key, data, flags)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +139,8 @@ func matchesSSHKey(k *Key, requested ssh.PublicKey) bool {
 		(k.SSHCertificate != nil && bytes.Equal(k.SSHCertificate.Marshal(), requested.Marshal()))
 }
 
+var errKeyNotFound = errors.New("not found")
+
 func (kma *KeyManagerAgent) keyForSigning(requested ssh.PublicKey, load func(*KeyConfig) (*Key, error)) (*Key, error) {
 	// Serialize recovery and identity listing, but release before any PIN prompt.
 	kma.mu.Lock()
@@ -143,7 +173,7 @@ func (kma *KeyManagerAgent) keyForSigning(requested ssh.PublicKey, load func(*Ke
 		}
 		return reloaded, nil
 	}
-	return nil, fmt.Errorf("not found")
+	return nil, errKeyNotFound
 }
 
 // Add adds a private key to the agent.

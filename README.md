@@ -90,8 +90,22 @@ If you have a key on your smart card (for instance you have existing credentials
 
 Once you have a key added to nCryptAgent you can use it by configuring your SSH client to use nCryptAgent as its SSH agent. For OpenSSH for Windows and PuTTY this should work automatically, as long as those listeners are enabled in the **Config** tab. For WSL2 and Cygwin, you will need to set your `SSH_AUTH_SOCK` environment variable. The commands for doing this are available in the **Config** tab.
 
-* If you are using the **Named Pipe** listener, ensure the `OpenSSH Authentication Agent` service is stopped in `Services`
+* The **Named Pipe** listener now uses `\\.\pipe\ncryptagent-ssh-agent`. This is a breaking change from `\\.\pipe\openssh-ssh-agent`; update Windows clients or bridges that used the old pipe.
+* The Windows **OpenSSH Authentication Agent** service can run alongside nCryptAgent on `\\.\pipe\openssh-ssh-agent`. nCryptAgent merges its identities with its own, removes duplicates, and forwards signing requests only for identities it does not manage. Local keys take precedence, including when they are temporarily missing or a PIN prompt is cancelled.
+* If the OpenSSH service is unavailable, local nCryptAgent keys still work. Keys are discovered on demand; no background polling is used.
+* Add and remove OpenSSH/FIDO keys through the OpenSSH agent directly. nCryptAgent delegates identity listing and signing, not key-management commands.
 * If you are using the **Pageant** listener, ensure pageant is not running
+
+To keep nCryptAgent as the default for Windows OpenSSH, add this **after** any host-specific `IdentityAgent` settings in `%USERPROFILE%\.ssh\config`:
+
+```sshconfig
+Host *
+    IdentityAgent //./pipe/ncryptagent-ssh-agent
+```
+
+To use OpenSSH directly for selected Windows hosts, set `IdentityAgent //./pipe/openssh-ssh-agent` for those hosts. For `ssh-add.exe`, set `SSH_AUTH_SOCK` to the OpenSSH pipe in that shell (`ssh-add` does not read `IdentityAgent`).
+
+Existing WSL2 VSOCK connections to nCryptAgent are unchanged, including port `0x23232323`. Their socket now exposes both agents' identities. A separate WSL-to-OpenSSH bridge may still be used with per-host `IdentityAgent` settings.
 
 ## OpenSSH Certificates
 
