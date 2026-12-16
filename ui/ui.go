@@ -76,6 +76,8 @@ func RunUI() {
 		}
 	}
 
+	mkw.tray = tray
+	km.SetHwnd(mkw.Handle())
 	err = km.Start()
 	if err != nil {
 		showErrorCustom(nil, "Unable to start KeyManager", fmt.Sprintf("%s", err))
@@ -83,7 +85,6 @@ func RunUI() {
 	}
 
 	mkw.ReloadKeys()
-	km.SetHwnd(mkw.Handle())
 
 	if tray == nil {
 		win.ShowWindow(mkw.Handle(), win.SW_MINIMIZE)

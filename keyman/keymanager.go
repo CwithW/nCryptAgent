@@ -116,51 +116,20 @@ type Key struct {
 	config *KeyConfig
 	signer *crypto.Signer
 	hwnd   uintptr
-
-	focusData struct {
-		victimHWND win.HWND
-		victimID   uint32
-		myID       uint32
-	}
 }
 
-func (k *Key) TakeFocus() bool {
-	if !k.config.NoPin && k.hwnd != 0 {
-		if k.Type == "NCRYPT" && k.signer != nil {
-			if ncryptSigner, ok := (*k.signer).(*Signer); ok {
-				if ncryptSigner.PINCacheActive() {
-					return false
-				}
-			}
-		}
-		hwnd := win.HWND(k.hwnd)
+const (
+	BeginPromptMessage = win.WM_APP + 0x352
+	EndPromptMessage   = win.WM_APP + 0x353
+)
 
-		k.focusData.victimHWND = win.GetForegroundWindow()
-		k.focusData.myID = win.GetCurrentThreadId()
-		k.focusData.victimID = win.GetWindowThreadProcessId(k.focusData.victimHWND, nil)
-		win.AttachThreadInput(int32(k.focusData.victimID), int32(k.focusData.myID), true)
-		win.ShowWindow(hwnd, win.SW_NORMAL)
-		win.SetForegroundWindow(hwnd)
-		win.SetFocus(hwnd)
-		win.SetActiveWindow(hwnd)
-		win.AttachThreadInput(int32(k.focusData.victimID), int32(k.focusData.myID), false)
-
-		return true
+// Wait for the UI thread to show the owner before the provider opens its dialog.
+func beginPrompt(hwnd uintptr) func() {
+	if hwnd == 0 {
+		return func() {}
 	}
-
-	return false
-}
-
-func (k *Key) ReturnFocus() {
-	if !k.config.NoPin {
-		win.ShowWindow(win.HWND(k.hwnd), win.SW_HIDE)
-		win.AttachThreadInput(int32(k.focusData.myID), int32(k.focusData.victimID), true)
-		win.ShowWindow(k.focusData.victimHWND, win.SW_SHOW)
-		win.SetForegroundWindow(k.focusData.victimHWND)
-		win.SetFocus(k.focusData.victimHWND)
-		win.SetActiveWindow(k.focusData.victimHWND)
-		win.AttachThreadInput(int32(k.focusData.myID), int32(k.focusData.victimID), false)
-	}
+	win.SendMessage(win.HWND(hwnd), BeginPromptMessage, 0, 0)
+	return func() { win.SendMessage(win.HWND(hwnd), EndPromptMessage, 0, 0) }
 }
 
 func (k *Key) AlgorithmReadable() string {
@@ -283,10 +252,6 @@ func (k *Key) Close() {
 }
 
 func (k *Key) SignSSH(b []byte) (*ssh.Signature, error) {
-	if k.TakeFocus() {
-		defer k.ReturnFocus()
-	}
-
 	if k.Type == "NCRYPT" && k.signer != nil {
 		sshSigner, err := ssh.NewSignerFromSigner(*k.signer)
 
@@ -305,10 +270,6 @@ func (k *Key) SignSSH(b []byte) (*ssh.Signature, error) {
 }
 
 func (k *Key) SignWithAlgorithmSSH(b []byte, algorithm string) (*ssh.Signature, error) {
-	if k.TakeFocus() {
-		defer k.ReturnFocus()
-	}
-
 	if k.Type == "NCRYPT" && k.signer != nil {
 		sshSigner, err := ssh.NewSignerFromSigner(*k.signer)
 
@@ -393,6 +354,7 @@ func (k *Key) signWebAuthN(signData []byte) (*ssh.Signature, error) {
 		UserVerificationRequirement: uint32(userVerification),
 	}
 
+	defer beginPrompt(k.hwnd)()
 	assertion, err := webauthn.AuthenticatorGetAssertion(k.hwnd, application, clientData, assertionOptions)
 
 	if err != nil {

@@ -3,6 +3,7 @@ package keyman
 import (
 	"crypto"
 	"crypto/rsa"
+	"errors"
 	"fmt"
 	"golang.org/x/crypto/cryptobyte"
 	"golang.org/x/crypto/cryptobyte/asn1"
@@ -29,6 +30,7 @@ type Signer struct {
 	closed          bool
 	worker          signerWorker
 	workerFactory   signerWorkerFactory
+	prompt          func(uintptr) func()
 }
 
 func newNCryptSigner(kh uintptr, timeout int, providerName string, containerName string) (crypto.Signer, error) {
@@ -67,6 +69,7 @@ func newSigner(
 		containerName:  containerName,
 		timeout:        timeout,
 		workerFactory:  workerFactory,
+		prompt:         beginPrompt,
 	}
 }
 
@@ -89,14 +92,32 @@ func (s *Signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byt
 		return nil, fmt.Errorf("unsupported algorithm group %v", s.algorithmGroup)
 	}
 
+	// The cache timer only controls worker lifetime. The provider decides
+	// whether the current operation actually needs a PIN.
+	s.mu.Lock()
+	hwnd := s.hwnd
+	signature, err := s.signLocked(digest, hashAlgorithm, true)
+	s.mu.Unlock()
+	if !errors.Is(err, ncrypt.ErrSilentContext) {
+		return signature, err
+	}
+
+	// The UI thread can also update or close this signer.
+	defer s.prompt(hwnd)()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.signLocked(digest, hashAlgorithm, false)
+}
 
+func (s *Signer) signLocked(digest []byte, hashAlgorithm string, silent bool) ([]byte, error) {
 	if err := s.ensureWorkerLocked(); err != nil {
 		return nil, err
 	}
 
-	signatureBytes, err := s.worker.Sign(digest, hashAlgorithm, s.hwnd)
+	signatureBytes, err := s.worker.Sign(digest, hashAlgorithm, s.hwnd, silent)
+	if silent && errors.Is(err, ncrypt.ErrSilentContext) {
+		return nil, err
+	}
 	if err != nil {
 		s.pinCacheActive = false
 		if closeErr := s.stopWorkerLocked(); closeErr != nil {

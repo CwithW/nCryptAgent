@@ -26,6 +26,8 @@ type ManageKeysWindow struct {
 	confPage *ConfPage
 
 	keyManager *keyman.KeyManager
+	tray       *Tray
+	prompt     promptState
 }
 
 const (
@@ -132,6 +134,17 @@ func NewManageKeysWindow(keyManager *keyman.KeyManager) (*ManageKeysWindow, erro
 
 func (mkw *ManageKeysWindow) WndProc(hwnd win.HWND, msg uint32, wParam, lParam uintptr) uintptr {
 	switch msg {
+	case keyman.BeginPromptMessage:
+		if !mkw.prompt.begin(hwnd) {
+			flashTaskbar(hwnd)
+			if mkw.tray != nil && mkw.keyManager.GetNotificationsEnabled() {
+				mkw.tray.ShowInfo("SSH signing", "Open nCryptAgent to complete authorization.")
+			}
+		}
+		return 0
+	case keyman.EndPromptMessage:
+		mkw.prompt.end(hwnd)
+		return 0
 	case keyman.KeysChangedMessage:
 		mkw.ReloadKeys()
 		return 0

@@ -3,6 +3,7 @@ package keyman
 import (
 	"crypto"
 	"errors"
+	"ncryptagent/ncrypt"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +15,8 @@ type fakeSignerWorker struct {
 	deleteCount   int
 	closeCount    int
 	windowHandles []uintptr
+	modes         []bool
+	needsUI       bool
 	signature     []byte
 	signErr       error
 	closed        chan struct{}
@@ -26,11 +29,15 @@ func newFakeSignerWorker() *fakeSignerWorker {
 	}
 }
 
-func (w *fakeSignerWorker) Sign(_ []byte, _ string, hwnd uintptr) ([]byte, error) {
+func (w *fakeSignerWorker) Sign(_ []byte, _ string, hwnd uintptr, silent bool) ([]byte, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.signCount++
 	w.windowHandles = append(w.windowHandles, hwnd)
+	w.modes = append(w.modes, silent)
+	if w.needsUI && silent {
+		return nil, ncrypt.ErrSilentContext
+	}
 	return w.signature, w.signErr
 }
 
@@ -98,6 +105,54 @@ func signForTest(t *testing.T, signer *Signer) {
 	t.Helper()
 	if _, err := signer.Sign(nil, make([]byte, crypto.SHA256.Size()), crypto.SHA256); err != nil {
 		t.Fatalf("Sign() error = %v", err)
+	}
+}
+
+func TestPromptOnlyWhenProviderRequiresUI(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		factory := &fakeSignerWorkerFactory{}
+		signer := newTestSigner(-1, factory)
+		defer signer.Close()
+		signer.SetHWND(42)
+		starts, ends := 0, 0
+		signer.prompt = func(hwnd uintptr) func() {
+			if hwnd != 42 || !signer.PINCacheActive() {
+				t.Fatal("unexpected owner or cache state")
+			}
+			starts++
+			return func() { ends++ }
+		}
+
+		signForTest(t, signer)
+		if starts != 0 {
+			t.Fatal("silent success raised the window")
+		}
+		worker := factory.allWorkers()[0]
+		worker.needsUI = true
+		if cancel {
+			worker.signErr = errors.New("cancelled")
+		}
+		_, err := signer.Sign(nil, make([]byte, 32), crypto.SHA256)
+		if (err != nil) != cancel || starts != 1 || ends != 1 {
+			t.Fatalf("cancel=%v err=%v prompts=%d restores=%d", cancel, err, starts, ends)
+		}
+		if m := worker.modes; len(m) != 3 || !m[0] || !m[1] || m[2] {
+			t.Fatalf("silent modes = %v", m)
+		}
+	}
+}
+
+func TestOrdinaryFailureDoesNotPromptOrRetry(t *testing.T) {
+	factory := &fakeSignerWorkerFactory{signErr: errors.New("device unavailable")}
+	signer := newTestSigner(0, factory)
+	defer signer.Close()
+	signer.prompt = func(uintptr) func() {
+		t.Fatal("unexpected prompt")
+		return nil
+	}
+	_, err := signer.Sign(nil, make([]byte, 32), crypto.SHA256)
+	if !errors.Is(err, factory.signErr) || len(factory.allWorkers()[0].modes) != 1 {
+		t.Fatalf("unexpected sign result: %v", err)
 	}
 }
 

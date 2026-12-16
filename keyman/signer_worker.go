@@ -24,15 +24,17 @@ type signerWorkerRequest struct {
 	Digest        []byte
 	HashAlgorithm string
 	WindowHandle  uint64
+	Silent        bool
 }
 
 type signerWorkerResponse struct {
 	Signature []byte
+	NeedsUI   bool
 	Error     string
 }
 
 type signerWorker interface {
-	Sign(digest []byte, hashAlgorithm string, hwnd uintptr) ([]byte, error)
+	Sign(digest []byte, hashAlgorithm string, hwnd uintptr, silent bool) ([]byte, error)
 	Delete(hwnd uintptr) error
 	Close() error
 }
@@ -91,13 +93,14 @@ func newProcessSignerWorker(providerName string, containerName string) (signerWo
 	}, nil
 }
 
-func (w *processSignerWorker) Sign(digest []byte, hashAlgorithm string, hwnd uintptr) ([]byte, error) {
+func (w *processSignerWorker) Sign(digest []byte, hashAlgorithm string, hwnd uintptr, silent bool) ([]byte, error) {
 	response, err := w.transact(signerWorkerRequest{
 		Operation:     workerOperationSign,
 		ProviderName:  w.providerName,
 		ContainerName: w.containerName,
 		Digest:        digest,
 		HashAlgorithm: hashAlgorithm,
+		Silent:        silent,
 		WindowHandle:  uint64(hwnd),
 	})
 	if err != nil {
@@ -129,6 +132,9 @@ func (w *processSignerWorker) transact(request signerWorkerRequest) (*signerWork
 	var response signerWorkerResponse
 	if err := w.decoder.Decode(&response); err != nil {
 		return nil, fmt.Errorf("unable to read response from NCrypt signer worker: %w", err)
+	}
+	if response.NeedsUI {
+		return nil, ncrypt.ErrSilentContext
 	}
 	if response.Error != "" {
 		return nil, errors.New(response.Error)
@@ -194,7 +200,10 @@ func (s *ncryptSignerWorkerState) handle(request signerWorkerRequest) signerWork
 
 	switch request.Operation {
 	case workerOperationSign:
-		signature, err := ncrypt.NCryptSignHash(s.keyHandle, request.Digest, request.HashAlgorithm)
+		signature, err := ncrypt.NCryptSignHash(s.keyHandle, request.Digest, request.HashAlgorithm, request.Silent)
+		if errors.Is(err, ncrypt.ErrSilentContext) {
+			return signerWorkerResponse{NeedsUI: true}
+		}
 		if err != nil {
 			return signerWorkerResponse{Error: err.Error()}
 		}

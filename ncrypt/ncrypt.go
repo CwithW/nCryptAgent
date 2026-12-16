@@ -5,6 +5,7 @@ import (
 	"crypto"
 	"crypto/elliptic"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"golang.org/x/sys/windows"
 	"log"
@@ -366,7 +367,9 @@ func NCryptSetProperty(keyHandle uintptr, propertyName string, propertyValue int
 	return fmt.Errorf("NCryptSetProperty %v invalid value %T", propertyName, propertyValue)
 }
 
-func NCryptSignHash(kh uintptr, digest []byte, hashID string) ([]byte, error) {
+var ErrSilentContext = errors.New("NCrypt provider requires user interaction")
+
+func NCryptSignHash(kh uintptr, digest []byte, hashID string, silent bool) ([]byte, error) {
 	var size uint32
 	var padInfoPtr uintptr
 	var flags uint32
@@ -379,6 +382,10 @@ func NCryptSignHash(kh uintptr, digest []byte, hashID string) ([]byte, error) {
 		flags = 0
 	}
 
+	if silent {
+		flags |= NCRYPT_SILENT_FLAG
+	}
+
 	// Obtain the size of the signature
 	r, _, err := procNCryptSignHash.Call(
 		kh,
@@ -389,6 +396,9 @@ func NCryptSignHash(kh uintptr, digest []byte, hashID string) ([]byte, error) {
 		0,
 		uintptr(unsafe.Pointer(&size)),
 		uintptr(flags))
+	if uint32(r) == uint32(windows.NTE_SILENT_CONTEXT) {
+		return nil, ErrSilentContext
+	}
 	if r != 0 {
 		return nil, fmt.Errorf("NCryptSignHash returned %v during size check: %v", errNoToStr(uint32(r)), err)
 	}
@@ -405,6 +415,9 @@ func NCryptSignHash(kh uintptr, digest []byte, hashID string) ([]byte, error) {
 		uintptr(unsafe.Pointer(&size)),
 		uintptr(flags),
 	)
+	if uint32(r) == uint32(windows.NTE_SILENT_CONTEXT) {
+		return nil, ErrSilentContext
+	}
 	if r != 0 {
 		return nil, fmt.Errorf("NCryptSignHash returned %v during signing: %v", errNoToStr(uint32(r)), err)
 	}

@@ -118,9 +118,14 @@ For example, if an nCrypt key has a location of `%AppData%\nCryptAgent\PublicKey
 
 I'll get around to making a proper build script at some point...
 
+## Signing prompts
+
+NCrypt signing first requests a silent signature. If Windows requires interaction, nCryptAgent brings the management window forward before retrying with UI enabled. WebAuthn requests also bring the window forward. After the last prompt closes, the app returns to the tray or minimizes if it was previously hidden or minimized. Switching to another application during a prompt keeps that application in focus.
+
+Windows may deny foreground activation. In that case, look for a flashing taskbar button or a tray notification (if enabled).
+
 ## Known Issues
 
-* Sometimes the PIN prompt does not obtain focus correctly and will pop up in the background.
 * Sometimes the 'Copy' buttons do not correctly copy to clipboard.
 
 ## FAQ
