@@ -1,0 +1,53 @@
+name: Windows release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.created && !github.event.deleted
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.x'
+      - name: Run Windows regression tests
+        run: go test -mod=readonly -count=1 -v ./...
+      - name: Compile the manifest and icon
+        run: windres.exe -i resources.rc -o rsrc.syso -O coff
+      - name: Build Windows x64 GUI
+        run: go build -mod=readonly -trimpath -ldflags "-H=windowsgui" -o build/nCryptAgent.exe .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-amd64
+          path: build/nCryptAgent.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-amd64
+      - name: Publish the tested build and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum nCryptAgent.exe > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" nCryptAgent.exe SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "nCryptAgent $GITHUB_REF_NAME" --generate-notes

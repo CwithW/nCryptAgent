@@ -116,7 +116,9 @@ For example, if an nCrypt key has a location of `%AppData%\nCryptAgent\PublicKey
 * `windres.exe -i resources.rc -o rsrc.syso -O coff`
 * `go build -ldflags "-H=windowsgui" -o build\nCryptAgent.exe`
 
-I'll get around to making a proper build script at some point...
+## Releases
+
+Pushing a new version tag such as `v0.0.9` runs the Windows regression suite and builds the x64 GUI with its manifest and icon. The [release workflow](.github/workflows/release.yml) publishes `nCryptAgent.exe` and `SHA256SUMS` only after these steps succeed. Branch pushes do not publish releases. The connected smart card test requires local hardware and is skipped on hosted runners.
 
 ## Signing prompts
 
