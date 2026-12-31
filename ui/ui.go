@@ -147,12 +147,46 @@ func showWarningCustom(owner walk.Form, title, message string) {
 }
 
 func raise(hwnd win.HWND) {
+	hidden := !win.IsWindowVisible(hwnd)
+	previous := win.GetForegroundWindow()
 	if win.IsIconic(hwnd) {
 		win.ShowWindow(hwnd, win.SW_RESTORE)
+	} else if hidden {
+		win.ShowWindow(hwnd, win.SW_SHOW)
 	}
 
-	win.SetActiveWindow(hwnd)
-	win.SetWindowPos(hwnd, win.HWND_TOPMOST, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_SHOWWINDOW)
+	if popup := enabledPopup(hwnd); popup != 0 {
+		activate(popup)
+		return
+	}
+	activate(hwnd)
+	if hidden && win.GetForegroundWindow() == previous {
+		retryTrayActivation(hwnd, previous)
+	}
+	if !ownsForeground(hwnd) && win.IsWindowEnabled(hwnd) {
+		// Keep the tray window visible even if Windows denies activation.
+		const flags = win.SWP_NOMOVE | win.SWP_NOSIZE | win.SWP_NOACTIVATE
+		win.SetWindowPos(hwnd, win.HWND_TOPMOST, 0, 0, 0, 0, flags)
+		win.SetWindowPos(hwnd, win.HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+	}
+}
+
+func enabledPopup(owner win.HWND) win.HWND {
+	popup := win.GetWindow(owner, win.GW_ENABLEDPOPUP)
+	if popup == 0 || popup == owner || !win.IsWindowVisible(popup) ||
+		win.GetWindowLong(popup, win.GWL_EXSTYLE)&win.WS_EX_NOACTIVATE != 0 {
+		return 0
+	}
+	return popup
+}
+
+func activate(hwnd win.HWND) {
 	win.SetForegroundWindow(hwnd)
-	win.SetWindowPos(hwnd, win.HWND_NOTOPMOST, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_SHOWWINDOW)
+	// The provider owns its own input queue and chooses its PIN control.
+	if win.GetWindowThreadProcessId(hwnd, nil) == win.GetCurrentThreadId() && win.IsWindowEnabled(hwnd) {
+		win.SetActiveWindow(hwnd)
+		if win.GetFocus() == 0 {
+			win.SetFocus(hwnd)
+		}
+	}
 }

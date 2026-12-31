@@ -9,7 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 )
+
+var allowSetForegroundWindow = windows.NewLazySystemDLL("user32.dll").NewProc("AllowSetForegroundWindow")
 
 const (
 	ncryptSignerWorkerArgument = "--ncrypt-signer-worker"
@@ -94,6 +98,11 @@ func newProcessSignerWorker(providerName string, containerName string) (signerWo
 }
 
 func (w *processSignerWorker) Sign(digest []byte, hashAlgorithm string, hwnd uintptr, silent bool) ([]byte, error) {
+	if !silent && hwnd != 0 {
+		// The worker may predate the owner's activation, e.g. after a silent
+		// attempt. Delegate foreground permission only to this child process.
+		allowSetForegroundWindow.Call(uintptr(w.command.Process.Pid))
+	}
 	response, err := w.transact(signerWorkerRequest{
 		Operation:     workerOperationSign,
 		ProviderName:  w.providerName,

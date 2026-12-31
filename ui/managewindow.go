@@ -89,12 +89,6 @@ func NewManageKeysWindow(keyManager *keyman.KeyManager) (*ManageKeysWindow, erro
 			win.ShowWindow(mkw.Handle(), win.SW_MINIMIZE)
 		}
 	})
-	mkw.VisibleChanged().Attach(func() {
-		if mkw.Visible() {
-			win.SetForegroundWindow(mkw.Handle())
-			win.BringWindowToTop(mkw.Handle())
-		}
-	})
 
 	if mkw.tabs, err = walk.NewTabWidget(mkw); err != nil {
 		return nil, err
@@ -145,6 +139,11 @@ func (mkw *ManageKeysWindow) WndProc(hwnd win.HWND, msg uint32, wParam, lParam u
 	case keyman.EndPromptMessage:
 		mkw.prompt.end(hwnd)
 		return 0
+	case win.WM_TIMER:
+		if wParam == promptTimer {
+			mkw.prompt.focusPopup(hwnd)
+			return 0
+		}
 	case keyman.KeysChangedMessage:
 		mkw.ReloadKeys()
 		return 0
